@@ -32,6 +32,20 @@ Sistema completo de autenticação e autorização com **JWT (Access Token)**, *
 
 ## Como Executar
 
+### 0. Inicialização rápida no Windows (`iniciar.bat`)
+
+Basta dar um duplo clique em `iniciar.bat` na raiz do projeto ou executar pelo terminal:
+
+```bat
+iniciar.bat
+```
+
+O script automatiza:
+- criação do `.env` a partir de `.env.example` (se ainda não existir);
+- inicialização do PostgreSQL via `docker compose up -d postgres` com verificação de saúde (ou opção de iniciar com o perfil `h2` em memória caso o Docker não esteja rodando — também disponível diretamente via `iniciar.bat --h2`);
+- instalação automática das dependências do frontend (`npm install`), se necessário;
+- abertura do **Backend** (`http://localhost:8080`) e do **Frontend** (`http://localhost:5173`) em janelas separadas.
+
 ### 1. Subir PostgreSQL com Docker (recomendado)
 
 ```bash
