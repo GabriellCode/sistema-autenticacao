@@ -1,0 +1,86 @@
+# Sistema de Autenticação JWT (Spring Boot + PostgreSQL + Docker + React)
+
+Sistema completo de autenticação e autorização com **JWT (Access Token)**, **Refresh Token com rotação e detecção de reutilização**, **RBAC (`ROLE_USER` / `ROLE_ADMIN`)**, **PostgreSQL via Docker**, migrações **Flyway** e interface web em **React + TypeScript**.
+
+## Arquitetura
+
+- **Backend (`backend/`)**: Java 21 + Spring Boot 3.3 + Spring Security 6 + Spring Data JPA + Flyway + JJWT 0.12.6
+- **Banco de Dados (`docker-compose.yml`)**: PostgreSQL 16 (container Docker com volume persistente e healthcheck)
+- **Frontend (`frontend/`)**: React 18 + TypeScript + Vite + renovação silenciosa de token em respostas `401`
+
+### Fluxo de Segurança
+
+1. **Senhas**: hash com `BCryptPasswordEncoder` (custo 12) e validação de complexidade (mínimo 8 caracteres, maiúscula, minúscula e número).
+2. **Access Token (JWT)**: assinado com HMAC-SHA256 (`HS256`), curta duração (padrão 15 min), contendo `sub`, `email`, `name`, `role`, `jti`, `iat` e `exp`.
+3. **Refresh Token (Opaco + SHA-256)**: gerado com 64 bytes aleatórios criptográficos (`SecureRandom`), armazenado no PostgreSQL apenas como hash SHA-256 (`refresh_tokens`).
+4. **Rotação + Detecção de Reutilização**: cada chamada a `POST /api/auth/refresh` revoga o token anterior e emite um novo par. Se um refresh token já revogado for reutilizado, **todas as sessões ativas daquele usuário são revogadas imediatamente**.
+
+## Endpoints da API
+
+| Método | Rota | Acesso | Descrição |
+| --- | --- | --- | --- |
+| `GET` | `/api/health` | Público | Healthcheck da API |
+| `POST` | `/api/auth/register` | Público | Cria usuário (`ROLE_USER`) e retorna Access + Refresh Token |
+| `POST` | `/api/auth/login` | Público | Autentica usuário e retorna Access + Refresh Token |
+| `POST` | `/api/auth/refresh` | Público | Rotaciona o Refresh Token e retorna novo par de tokens |
+| `POST` | `/api/auth/logout` | Público | Revoga o Refresh Token informado |
+| `POST` | `/api/auth/logout-all` | Autenticado | Revoga todas as sessões ativas do usuário autenticado |
+| `GET` | `/api/users/me` | Autenticado | Dados do usuário logado |
+| `GET` | `/api/users/sessions` | Autenticado | Lista sessões (refresh tokens) ativas do usuário |
+| `GET` | `/api/admin/users` | `ROLE_ADMIN` | Lista todos os usuários cadastrados |
+| `PATCH` | `/api/admin/users/{id}/role` | `ROLE_ADMIN` | Altera a role de um usuário |
+
+## Como Executar
+
+### 1. Subir PostgreSQL com Docker (recomendado)
+
+```bash
+cp .env.example .env
+docker compose up -d
+```
+
+Em seguida, rode o backend e o frontend localmente:
+
+```bash
+# Terminal 1 — Backend Spring Boot (porta 8080)
+cd backend
+mvn spring-boot:run
+
+# Terminal 2 — Frontend React + Vite (porta 5173)
+cd frontend
+npm install
+npm run dev
+```
+
+Acesse: `http://localhost:5173`
+
+### 2. Subir a stack inteira via Docker (PostgreSQL + Backend + Frontend)
+
+```bash
+docker compose --profile full up --build
+```
+
+Acesse: `http://localhost:3000`
+
+### 3. Modo local rápido sem Docker (perfil H2 compatível com PostgreSQL)
+
+Caso ainda não tenha o Docker instalado na máquina, é possível testar imediatamente com o perfil `h2`:
+
+```bash
+cd backend
+mvn spring-boot:run -Dspring-boot.run.profiles=h2
+```
+
+### Conta Administrador Inicial (ambiente de desenvolvimento)
+
+- **E-mail**: `admin@authsystem.local`
+- **Senha**: `Admin123!`
+
+> Altere `JWT_SECRET`, `POSTGRES_PASSWORD` e `APP_ADMIN_PASSWORD` (ou defina `APP_SEED_ADMIN=false`) antes de publicar em produção.
+
+## Testes Automatizados
+
+```bash
+cd backend
+mvn test
+```
