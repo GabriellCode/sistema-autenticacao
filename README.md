@@ -94,7 +94,14 @@ mvn spring-boot:run -Dspring-boot.run.profiles=h2
 
 ## Testes Automatizados
 
+A documentação completa com a estratégia, tabela de casos de teste e matriz de segurança está em [docs/TESTES.md](docs/TESTES.md).
+
 ```bash
+# Backend (JUnit 5 + Spring Boot MockMvc + Flyway)
 cd backend
 mvn test
+
+# Frontend (Vitest)
+cd frontend
+npm test
 ```
