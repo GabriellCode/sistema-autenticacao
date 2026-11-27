@@ -2,23 +2,31 @@ package com.authsystem.service;
 
 import com.authsystem.dto.AuthResponse;
 import com.authsystem.dto.LoginRequest;
+import com.authsystem.dto.LoginResultResponse;
 import com.authsystem.dto.RegisterRequest;
 import com.authsystem.dto.UserResponse;
+import com.authsystem.dto.VerifyLoginCodeRequest;
 import com.authsystem.exception.AuthException;
 import com.authsystem.exception.ResourceConflictException;
+import com.authsystem.model.LoginApprovalCode;
 import com.authsystem.model.RefreshToken;
 import com.authsystem.model.Role;
 import com.authsystem.model.User;
+import com.authsystem.repository.LoginApprovalCodeRepository;
 import com.authsystem.repository.RefreshTokenRepository;
 import com.authsystem.repository.UserRepository;
 import com.authsystem.security.JwtService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -26,26 +34,34 @@ import java.util.UUID;
 public class AuthService {
 
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
+    private static final int MAX_CODE_ATTEMPTS = 5;
 
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
+    private final LoginApprovalCodeRepository loginApprovalCodeRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final long loginCodeExpirationSeconds;
+    private final SecureRandom secureRandom = new SecureRandom();
 
     public AuthService(
             UserRepository userRepository,
             RefreshTokenRepository refreshTokenRepository,
+            LoginApprovalCodeRepository loginApprovalCodeRepository,
             PasswordEncoder passwordEncoder,
-            JwtService jwtService
+            JwtService jwtService,
+            @Value("${app.login-code.expiration-seconds:300}") long loginCodeExpirationSeconds
     ) {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
+        this.loginApprovalCodeRepository = loginApprovalCodeRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
+        this.loginCodeExpirationSeconds = loginCodeExpirationSeconds;
     }
 
     @Transactional
-    public AuthResponse register(RegisterRequest request, String userAgent, String ipAddress) {
+    public LoginResultResponse register(RegisterRequest request, String userAgent, String ipAddress) {
         String normalizedEmail = request.email().trim().toLowerCase();
         if (userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
             throw new ResourceConflictException("Já existe uma conta cadastrada com este e-mail.");
@@ -58,11 +74,11 @@ public class AuthService {
                 Role.ROLE_USER
         );
         User savedUser = userRepository.save(user);
-        return issueTokenPair(savedUser, userAgent, ipAddress);
+        return createAdminApprovalChallenge(savedUser, userAgent, ipAddress);
     }
 
     @Transactional
-    public AuthResponse login(LoginRequest request, String userAgent, String ipAddress) {
+    public LoginResultResponse login(LoginRequest request, String userAgent, String ipAddress) {
         String normalizedEmail = request.email().trim().toLowerCase();
         User user = userRepository.findByEmailIgnoreCase(normalizedEmail)
                 .orElseThrow(() -> new AuthException("E-mail ou senha inválidos."));
@@ -74,6 +90,57 @@ public class AuthService {
         if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
             throw new AuthException("E-mail ou senha inválidos.");
         }
+
+        // Apenas administradores entram diretamente sem código de aprovação
+        if (user.getRole() == Role.ROLE_ADMIN) {
+            AuthResponse auth = issueTokenPair(user, userAgent, ipAddress);
+            return LoginResultResponse.authenticated(auth);
+        }
+
+        return createAdminApprovalChallenge(user, userAgent, ipAddress);
+    }
+
+    @Transactional(noRollbackFor = AuthException.class)
+    public AuthResponse verifyLoginCode(VerifyLoginCodeRequest request, String userAgent, String ipAddress) {
+        LoginApprovalCode challenge = loginApprovalCodeRepository.findByIdWithUser(request.challengeId())
+                .orElseThrow(() -> new AuthException("Solicitação de login não encontrada."));
+
+        if (challenge.isUsed()) {
+            throw new AuthException("Este código de aprovação já foi utilizado.");
+        }
+
+        if (challenge.isRevoked()) {
+            throw new AuthException("Este código de aprovação foi revogado ou bloqueado. Faça login novamente.");
+        }
+
+        if (challenge.isExpired()) {
+            challenge.setRevoked(true);
+            loginApprovalCodeRepository.save(challenge);
+            throw new AuthException("Código de aprovação expirado. Faça login novamente para gerar um novo código.");
+        }
+
+        User user = challenge.getUser();
+        if (!user.isEnabled()) {
+            throw new AuthException("Conta desativada.", HttpStatus.FORBIDDEN);
+        }
+
+        byte[] expectedBytes = challenge.getCode().getBytes(StandardCharsets.UTF_8);
+        byte[] providedBytes = request.code().trim().getBytes(StandardCharsets.UTF_8);
+        if (!MessageDigest.isEqual(expectedBytes, providedBytes)) {
+            challenge.incrementAttempts();
+            if (challenge.getAttempts() >= MAX_CODE_ATTEMPTS) {
+                challenge.setRevoked(true);
+                loginApprovalCodeRepository.save(challenge);
+                throw new AuthException("Limite de tentativas excedido. Código bloqueado; faça login novamente.");
+            }
+            loginApprovalCodeRepository.save(challenge);
+            int remaining = MAX_CODE_ATTEMPTS - challenge.getAttempts();
+            throw new AuthException("Código incorreto. Tentativas restantes: " + remaining + ".");
+        }
+
+        challenge.setUsed(true);
+        challenge.setUsedAt(Instant.now());
+        loginApprovalCodeRepository.save(challenge);
 
         return issueTokenPair(user, userAgent, ipAddress);
     }
@@ -89,7 +156,6 @@ public class AuthService {
         Instant now = Instant.now();
 
         if (storedToken.isRevoked()) {
-            // Token reuse detection: revoke every active session of this user
             int revokedCount = refreshTokenRepository.revokeAllActiveByUserId(user.getId(), now);
             log.warn("Reutilização de refresh token revogado detectada para o usuário {} ({} sessões encerradas).",
                     user.getEmail(), revokedCount);
@@ -148,6 +214,26 @@ public class AuthService {
     @Transactional
     public int logoutAll(UUID userId) {
         return refreshTokenRepository.revokeAllActiveByUserId(userId, Instant.now());
+    }
+
+    private LoginResultResponse createAdminApprovalChallenge(User user, String userAgent, String ipAddress) {
+        loginApprovalCodeRepository.revokePendingByUserId(user.getId());
+
+        String code = String.format("%06d", secureRandom.nextInt(1_000_000));
+        Instant expiresAt = Instant.now().plusSeconds(loginCodeExpirationSeconds);
+
+        LoginApprovalCode challenge = new LoginApprovalCode(
+                user,
+                code,
+                expiresAt,
+                truncate(userAgent, 255),
+                truncate(ipAddress, 64)
+        );
+        LoginApprovalCode saved = loginApprovalCodeRepository.save(challenge);
+        log.info("Código de aprovação de login gerado para {} -> {} (expira em {}s)",
+                user.getEmail(), code, loginCodeExpirationSeconds);
+
+        return LoginResultResponse.pendingAdminCode(saved.getId(), loginCodeExpirationSeconds, UserResponse.from(user));
     }
 
     private AuthResponse issueTokenPair(User user, String userAgent, String ipAddress) {

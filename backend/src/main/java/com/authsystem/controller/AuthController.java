@@ -2,9 +2,11 @@ package com.authsystem.controller;
 
 import com.authsystem.dto.AuthResponse;
 import com.authsystem.dto.LoginRequest;
+import com.authsystem.dto.LoginResultResponse;
 import com.authsystem.dto.LogoutRequest;
 import com.authsystem.dto.RefreshTokenRequest;
 import com.authsystem.dto.RegisterRequest;
+import com.authsystem.dto.VerifyLoginCodeRequest;
 import com.authsystem.security.AuthenticatedUser;
 import com.authsystem.service.AuthService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -30,11 +32,11 @@ public class AuthController {
     }
 
     @PostMapping("/register")
-    public ResponseEntity<AuthResponse> register(
+    public ResponseEntity<LoginResultResponse> register(
             @Valid @RequestBody RegisterRequest request,
             HttpServletRequest httpRequest
     ) {
-        AuthResponse response = authService.register(
+        LoginResultResponse response = authService.register(
                 request,
                 httpRequest.getHeader("User-Agent"),
                 extractClientIp(httpRequest)
@@ -43,11 +45,25 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    public ResponseEntity<AuthResponse> login(
+    public ResponseEntity<LoginResultResponse> login(
             @Valid @RequestBody LoginRequest request,
             HttpServletRequest httpRequest
     ) {
-        AuthResponse response = authService.login(
+        LoginResultResponse response = authService.login(
+                request,
+                httpRequest.getHeader("User-Agent"),
+                extractClientIp(httpRequest)
+        );
+        HttpStatus status = response.requiresAdminCode() ? HttpStatus.ACCEPTED : HttpStatus.OK;
+        return ResponseEntity.status(status).body(response);
+    }
+
+    @PostMapping("/login/verify")
+    public ResponseEntity<AuthResponse> verifyLoginCode(
+            @Valid @RequestBody VerifyLoginCodeRequest request,
+            HttpServletRequest httpRequest
+    ) {
+        AuthResponse response = authService.verifyLoginCode(
                 request,
                 httpRequest.getHeader("User-Agent"),
                 extractClientIp(httpRequest)
