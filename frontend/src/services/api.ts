@@ -1,4 +1,13 @@
-import type { ApiError, AuthResponse, DecodedJwt, Role, SessionInfo, User } from '../types/auth';
+import type {
+  ApiError,
+  AuthResponse,
+  DecodedJwt,
+  LoginApprovalCode,
+  LoginResultResponse,
+  Role,
+  SessionInfo,
+  User,
+} from '../types/auth';
 
 const API_BASE = import.meta.env.VITE_API_URL ?? '/api';
 const ACCESS_KEY = 'authvault_access_token';
@@ -142,15 +151,21 @@ async function request<T>(
 
 export const authApi = {
   register: (name: string, email: string, password: string) =>
-    request<AuthResponse>('/auth/register', {
+    request<LoginResultResponse>('/auth/register', {
       method: 'POST',
       body: JSON.stringify({ name, email, password }),
     }),
 
   login: (email: string, password: string) =>
-    request<AuthResponse>('/auth/login', {
+    request<LoginResultResponse>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
+    }),
+
+  verifyLoginCode: (challengeId: string, code: string) =>
+    request<AuthResponse>('/auth/login/verify', {
+      method: 'POST',
+      body: JSON.stringify({ challengeId, code }),
     }),
 
   refresh: () => performRefresh(),
@@ -174,6 +189,16 @@ export const authApi = {
 
   listUsers: () => request<User[]>('/admin/users', { method: 'GET' }, true),
 
+  createUserByAdmin: (name: string, email: string, password: string, role: Role) =>
+    request<User>(
+      '/admin/users',
+      {
+        method: 'POST',
+        body: JSON.stringify({ name, email, password, role }),
+      },
+      true
+    ),
+
   updateUserRole: (userId: string, role: Role) =>
     request<User>(
       `/admin/users/${userId}/role`,
@@ -183,4 +208,10 @@ export const authApi = {
       },
       true
     ),
+
+  listPendingLoginCodes: () =>
+    request<LoginApprovalCode[]>('/admin/login-codes', { method: 'GET' }, true),
+
+  revokeLoginCode: (codeId: string) =>
+    request<{ message: string }>(`/admin/login-codes/${codeId}`, { method: 'DELETE' }, true),
 };

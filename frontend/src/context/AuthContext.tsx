@@ -8,15 +8,16 @@ import {
   type ReactNode,
 } from 'react';
 import { authApi, registerAuthCallbacks, tokenStorage } from '../services/api';
-import type { AuthResponse, User } from '../types/auth';
+import type { AuthResponse, LoginResultResponse, User } from '../types/auth';
 
 interface AuthContextValue {
   user: User | null;
   accessToken: string | null;
   refreshToken: string | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
-  register: (name: string, email: string, password: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<LoginResultResponse>;
+  register: (name: string, email: string, password: string) => Promise<LoginResultResponse>;
+  verifyLoginCode: (challengeId: string, code: string) => Promise<void>;
   rotateTokens: () => Promise<AuthResponse>;
   logout: () => Promise<void>;
   logoutAll: () => Promise<number>;
@@ -75,17 +76,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void bootstrap();
   }, [clearAuth]);
 
+  const handleLoginResult = useCallback(
+    (response: LoginResultResponse) => {
+      if (!response.requiresAdminCode && response.accessToken && response.refreshToken) {
+        applyAuth({
+          accessToken: response.accessToken,
+          refreshToken: response.refreshToken,
+          tokenType: response.tokenType ?? 'Bearer',
+          expiresIn: response.expiresIn ?? 900,
+          user: response.user,
+        });
+      }
+      return response;
+    },
+    [applyAuth]
+  );
+
   const login = useCallback(
     async (email: string, password: string) => {
       const response = await authApi.login(email, password);
-      applyAuth(response);
+      return handleLoginResult(response);
     },
-    [applyAuth]
+    [handleLoginResult]
   );
 
   const register = useCallback(
     async (name: string, email: string, password: string) => {
       const response = await authApi.register(name, email, password);
+      return handleLoginResult(response);
+    },
+    [handleLoginResult]
+  );
+
+  const verifyLoginCode = useCallback(
+    async (challengeId: string, code: string) => {
+      const response = await authApi.verifyLoginCode(challengeId, code);
       applyAuth(response);
     },
     [applyAuth]
@@ -130,6 +155,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       login,
       register,
+      verifyLoginCode,
       rotateTokens,
       logout,
       logoutAll,
@@ -142,6 +168,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       login,
       register,
+      verifyLoginCode,
       rotateTokens,
       logout,
       logoutAll,

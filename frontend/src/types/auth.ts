@@ -17,6 +17,31 @@ export interface AuthResponse {
   user: User;
 }
 
+export interface LoginResultResponse {
+  requiresAdminCode: boolean;
+  challengeId: string | null;
+  codeExpiresIn: number | null;
+  message: string;
+  accessToken: string | null;
+  refreshToken: string | null;
+  tokenType: string | null;
+  expiresIn: number | null;
+  user: User;
+}
+
+export interface LoginApprovalCode {
+  id: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  code: string;
+  attempts: number;
+  userAgent: string;
+  ipAddress: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
 export interface SessionInfo {
   id: string;
   userAgent: string;
