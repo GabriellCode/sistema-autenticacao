@@ -14,21 +14,29 @@ Sistema completo de autenticação e autorização com **JWT (Access Token)**, *
 2. **Access Token (JWT)**: assinado com HMAC-SHA256 (`HS256`), curta duração (padrão 15 min), contendo `sub`, `email`, `name`, `role`, `jti`, `iat` e `exp`.
 3. **Refresh Token (Opaco + SHA-256)**: gerado com 64 bytes aleatórios criptográficos (`SecureRandom`), armazenado no PostgreSQL apenas como hash SHA-256 (`refresh_tokens`).
 4. **Rotação + Detecção de Reutilização**: cada chamada a `POST /api/auth/refresh` revoga o token anterior e emite um novo par. Se um refresh token já revogado for reutilizado, **todas as sessões ativas daquele usuário são revogadas imediatamente**.
+5. **Aprovação de Login por Código do Administrador**:
+   - Administradores (`ROLE_ADMIN`) fazem login diretamente com e-mail e senha.
+   - Qualquer outro usuário (`ROLE_USER`) recebe um desafio (`202 Accepted` com `challengeId`) e um **código único de 6 dígitos** (validade de 5 minutos, limite de 5 tentativas) exibido **exclusivamente no painel do administrador** (`GET /api/admin/login-codes`).
+   - O usuário só recebe os tokens JWT após validar o código em `POST /api/auth/login/verify`.
 
 ## Endpoints da API
 
 | Método | Rota | Acesso | Descrição |
 | --- | --- | --- | --- |
 | `GET` | `/api/health` | Público | Healthcheck da API |
-| `POST` | `/api/auth/register` | Público | Cria usuário (`ROLE_USER`) e retorna Access + Refresh Token |
-| `POST` | `/api/auth/login` | Público | Autentica usuário e retorna Access + Refresh Token |
+| `POST` | `/api/auth/register` | Público | Cria usuário (`ROLE_USER`) e gera desafio de código pendente no painel do admin |
+| `POST` | `/api/auth/login` | Público | Autentica `ROLE_ADMIN` direto (`200`) ou gera código de 6 dígitos para `ROLE_USER` (`202`) |
+| `POST` | `/api/auth/login/verify` | Público | Valida o código de 6 dígitos dado pelo admin e emite Access + Refresh Token |
 | `POST` | `/api/auth/refresh` | Público | Rotaciona o Refresh Token e retorna novo par de tokens |
 | `POST` | `/api/auth/logout` | Público | Revoga o Refresh Token informado |
 | `POST` | `/api/auth/logout-all` | Autenticado | Revoga todas as sessões ativas do usuário autenticado |
 | `GET` | `/api/users/me` | Autenticado | Dados do usuário logado |
 | `GET` | `/api/users/sessions` | Autenticado | Lista sessões (refresh tokens) ativas do usuário |
 | `GET` | `/api/admin/users` | `ROLE_ADMIN` | Lista todos os usuários cadastrados |
+| `POST` | `/api/admin/users` | `ROLE_ADMIN` | Adiciona um novo usuário (`ROLE_USER` ou `ROLE_ADMIN`) |
 | `PATCH` | `/api/admin/users/{id}/role` | `ROLE_ADMIN` | Altera a role de um usuário |
+| `GET` | `/api/admin/login-codes` | `ROLE_ADMIN` | Lista os códigos de 6 dígitos pendentes de logins não-admin |
+| `DELETE` | `/api/admin/login-codes/{id}` | `ROLE_ADMIN` | Revoga manualmente um código de aprovação pendente |
 
 ## Como Executar
 

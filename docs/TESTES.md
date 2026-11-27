@@ -67,19 +67,22 @@ Arquivo: `backend/src/test/java/com/authsystem/security/JwtServiceTest.java`
 ### 3.2. `AuthFlowIntegrationTest` (Testes de Integração)
 
 Arquivo: `backend/src/test/java/com/authsystem/AuthFlowIntegrationTest.java`  
-Configuração de banco de testes: `backend/src/test/resources/application-test.yml` (H2 em modo `MODE=PostgreSQL` com Flyway habilitado).
+Configuração de banco de testes: `backend/src/test/resources/application-test.yml` (H2 em modo `MODE=PostgreSQL` com Flyway `V1` + `V2` habilitado).
 
 | # | Caso de Teste | Endpoints Exercitados | Cenário e Comportamento Validado |
 | --- | --- | --- | --- |
 | 1 | `shouldReturnHealthStatusWithoutAuthentication` | `GET /api/health` | Rota pública acessível sem token retornando `200 OK` com `status: UP`. |
-| 2 | `shouldRegisterUserAndRejectDuplicateEmailCaseInsensitive` | `POST /api/auth/register` | Cadastro cria usuário `ROLE_USER` (`201 Created`) e emite Access + Refresh Token. Nova tentativa com o mesmo e-mail em maiúsculas retorna `409 Conflict`. |
-| 3 | `shouldRejectInvalidRegistrationPayloadWithFieldErrors` | `POST /api/auth/register` | Payload com nome curto, e-mail inválido e senha fraca retorna `400 Bad Request` com mapa `fieldErrors` para `name`, `email` e `password`. |
-| 4 | `shouldLoginAndRejectInvalidCredentials` | `POST /api/auth/login` | Login válido retorna `200 OK` com par de tokens; senha incorreta e e-mail inexistente retornam `401 Unauthorized` sem vazar qual campo falhou. |
-| 5 | `shouldRejectUnauthenticatedAndInvalidTokenRequests` | `GET /api/users/me` | Chamadas sem header `Authorization` ou com Bearer token malformado retornam `401 Unauthorized` em JSON padronizado (`SecurityErrorHandlers`). |
-| 6 | `shouldRotateRefreshTokenAndDetectReuseAttack` | `POST /api/auth/register`, `GET /api/users/me`, `POST /api/auth/refresh` | Rotaciona `refreshToken1` -> `refreshToken2` (tokens distintos). Em seguida simula **ataque de reutilização (replay attack)** reenviando `refreshToken1`: o backend retorna `401` e **revoga imediatamente também `refreshToken2`**, comprovando que o `@Transactional(noRollbackFor = AuthException.class)` persiste a revogação global. |
-| 7 | `shouldManageMultipleSessionsWithLogoutAndLogoutAll` | `POST /api/auth/login`, `GET /api/users/sessions`, `POST /api/auth/logout`, `POST /api/auth/logout-all`, `POST /api/auth/refresh` | Cria 2 sessões simultâneas, confirma `2` sessões ativas, encerra apenas 1 via `/logout` (restando `1`), e encerra o restante via `/logout-all`, invalidando o refresh token remanescente (`401`) e zerando `/sessions`. |
-| 8 | `shouldRejectExpiredRefreshToken` | `POST /api/auth/refresh` | Persiste um Refresh Token já vencido no banco, chama `/refresh`, valida resposta `401 Unauthorized` e confirma que o registro foi marcado como `revoked = true`. |
-| 9 | `shouldEnforceRbacAndAllowAdminRolePromotion` | `GET /api/admin/users`, `PATCH /api/admin/users/{id}/role`, `POST /api/auth/login` | `ROLE_USER` recebe `403 Forbidden` em ambas as rotas admin. O administrador inicial (`admin@authsystem.local`) lista usuários (`200 OK`) e promove o usuário para `ROLE_ADMIN`, que passa a ter acesso imediato (`200 OK`). |
+| 2 | `shouldAllowAdminDirectLoginWithoutApprovalCode` | `POST /api/auth/login` | Administrador (`ROLE_ADMIN`) autentica direto (`200 OK`, `requiresAdminCode: false`) sem exigir código de aprovação. |
+| 3 | `shouldCreateUserByAdminAndRequireApprovalCodeOnNonAdminLogin` | `POST /api/admin/users`, `POST /api/auth/login`, `GET /api/admin/login-codes`, `POST /api/auth/login/verify` | Admin adiciona novo `ROLE_USER` (`201`). Login desse usuário retorna `202 Accepted` sem tokens; admin consulta o código de 6 dígitos; código incorreto falha (`401`), código correto emite JWT (`200`) e reuso do código já utilizado falha (`401`). |
+| 4 | `shouldLockCodeAfterMaxAttemptsAndAllowAdminRevocation` | `POST /api/auth/login`, `POST /api/auth/login/verify`, `DELETE /api/admin/login-codes/{id}` | Após 5 tentativas incorretas o código é bloqueado automaticamente contra força bruta (mesmo o código real passa a retornar `401`). Também valida revogação manual pelo administrador. |
+| 5 | `shouldRegisterUserAndRejectDuplicateEmailCaseInsensitive` | `POST /api/auth/register` | Cadastro cria `ROLE_USER` (`201 Created`) exigindo código do admin (`requiresAdminCode: true`). E-mail duplicado em maiúsculas retorna `409 Conflict`. |
+| 6 | `shouldRejectInvalidRegistrationPayloadWithFieldErrors` | `POST /api/auth/register` | Payload com nome curto, e-mail inválido e senha fraca retorna `400 Bad Request` com `fieldErrors` para `name`, `email` e `password`. |
+| 7 | `shouldRejectInvalidCredentials` | `POST /api/auth/login` | Senha incorreta e e-mail inexistente retornam `401 Unauthorized` sem vazar qual campo falhou. |
+| 8 | `shouldRejectUnauthenticatedAndInvalidTokenRequests` | `GET /api/users/me` | Chamadas sem `Authorization` ou com Bearer token malformado retornam `401 Unauthorized` em JSON padronizado. |
+| 9 | `shouldRotateRefreshTokenAndDetectReuseAttack` | `POST /api/auth/refresh` | Rotaciona `refreshToken1` -> `refreshToken2`. Ao simular **replay attack** reenviando `refreshToken1`, retorna `401` e revoga também `refreshToken2`. |
+| 10 | `shouldManageMultipleSessionsWithLogoutAndLogoutAll` | `GET /api/users/sessions`, `POST /api/auth/logout`, `POST /api/auth/logout-all` | Cria 2 sessões (passando pelo código do admin), encerra 1 via `/logout` e encerra o restante via `/logout-all`, zerando as sessões ativas. |
+| 11 | `shouldRejectExpiredRefreshToken` | `POST /api/auth/refresh` | Refresh Token já expirado retorna `401 Unauthorized` e é marcado como `revoked = true`. |
+| 12 | `shouldEnforceRbacAndAllowAdminRolePromotion` | `GET /api/admin/users`, `POST /api/admin/users`, `GET /api/admin/login-codes`, `PATCH /api/admin/users/{id}/role` | `ROLE_USER` recebe `403 Forbidden` em todas as rotas administrativas (incluindo `/login-codes` e criação de usuário). Após promoção para `ROLE_ADMIN`, acessa as rotas admin e faz login direto sem código. |
 
 ---
 
@@ -98,6 +101,8 @@ Arquivo: `frontend/src/services/api.test.ts`
 | 5 | Renovação silenciosa em `401` | Quando uma rota protegida retorna `401`, o cliente chama `POST /api/auth/refresh`, atualiza os tokens no storage, aciona `onTokensUpdated` e repete a requisição original com o novo token. |
 | 6 | Expiração definitiva da sessão | Quando o próprio `/api/auth/refresh` falha com `401`, limpa o storage, dispara `onSessionExpired` e rejeita com `HttpError`. |
 | 7 | Parse de `fieldErrors` | Respostas `400 Bad Request` do Spring Boot são convertidas em `HttpError` preservando `status` e `fieldErrors` por campo. |
+| 8 | Fluxo de código de aprovação no login | `authApi.login` trata resposta `202` (`requiresAdminCode: true`) e `authApi.verifyLoginCode` conclui a autenticação recebendo os tokens. |
+| 9 | Rotas administrativas (`createUserByAdmin` e `listPendingLoginCodes`) | Envia `Authorization: Bearer` e processa criação de usuário e lista de códigos pendentes. |
 
 ---
 
@@ -110,8 +115,10 @@ Arquivo: `frontend/src/services/api.test.ts`
 | Expiração de Access Token e Refresh Token | `JwtServiceTest`, `AuthFlowIntegrationTest` |
 | Armazenamento seguro de Refresh Token (apenas hash SHA-256) | `JwtServiceTest`, `AuthFlowIntegrationTest` |
 | Rotação de Refresh Token + proteção contra replay attack | `AuthFlowIntegrationTest` |
+| Aprovação de login não-admin via código de 6 dígitos entregue ao admin | `AuthFlowIntegrationTest`, `api.test.ts` |
+| Proteção contra força bruta (bloqueio após 5 tentativas) e revogação de código | `AuthFlowIntegrationTest` |
 | Revogação individual (`/logout`) e global (`/logout-all`) | `AuthFlowIntegrationTest` |
 | Controle de acesso por papéis (`ROLE_USER` vs `ROLE_ADMIN`) | `AuthFlowIntegrationTest` |
 | Validação de entrada e política de senha forte | `AuthFlowIntegrationTest`, `api.test.ts` |
 | Renovação transparente de sessão no cliente | `api.test.ts` |
-| Compatibilidade do schema SQL (Flyway + Hibernate validate) | `AuthFlowIntegrationTest` |
+| Compatibilidade do schema SQL (Flyway `V1` + `V2` + Hibernate validate) | `AuthFlowIntegrationTest` |
