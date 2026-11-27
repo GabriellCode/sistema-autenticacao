@@ -50,6 +50,7 @@ class JwtServiceTest {
         assertThat(claims.get("email", String.class)).isEqualTo("ana@example.com");
         assertThat(claims.get("name", String.class)).isEqualTo("Ana Paula");
         assertThat(claims.get("role", String.class)).isEqualTo("ROLE_USER");
+        assertThat(claims.get("tv", Number.class).longValue()).isEqualTo(user.getTokenVersion());
         assertThat(claims.getId()).isNotBlank();
         assertThat(claims.getIssuedAt()).isNotNull();
         assertThat(claims.getExpiration()).isAfter(claims.getIssuedAt());

@@ -305,4 +305,19 @@ describe('Frontend Auth Services (api.ts)', () => {
     const headers = fetchMock.mock.calls[0][1].headers as Headers;
     expect(headers.get('Authorization')).toBe('Bearer admin-jwt');
   });
+
+  it('deve enviar o Authorization Bearer no /auth/logout para revogação imediata do jti', async () => {
+    tokenStorage.setTokens('active-access-jwt', 'active-refresh');
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ message: 'Sessão encerrada com sucesso.' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await authApi.logout('active-refresh');
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('/api/auth/logout');
+    const headers = init.headers as Headers;
+    expect(headers.get('Authorization')).toBe('Bearer active-access-jwt');
+  });
 });

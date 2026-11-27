@@ -347,10 +347,12 @@ class AuthFlowIntegrationTest {
                 .andExpect(jsonPath("$.refreshToken").isNotEmpty())
                 .andReturn();
 
-        String refreshToken2 = objectMapper.readTree(refreshResult.getResponse().getContentAsString())
-                .get("refreshToken").asText();
+        JsonNode refreshJson = objectMapper.readTree(refreshResult.getResponse().getContentAsString());
+        String accessToken2 = refreshJson.get("accessToken").asText();
+        String refreshToken2 = refreshJson.get("refreshToken").asText();
         assertThat(refreshToken2).isNotEqualTo(refreshToken1);
 
+        // Ataque de reutilização: revoga todos os refresh tokens E incrementa token_version (revogação imediata)
         mockMvc.perform(post("/api/auth/refresh")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RefreshTokenRequest(refreshToken1))))
@@ -360,14 +362,18 @@ class AuthFlowIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RefreshTokenRequest(refreshToken2))))
                 .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/users/me")
+                        .header("Authorization", "Bearer " + accessToken2))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
-    @DisplayName("Deve revogar sessão única no /logout e todas as sessões no /logout-all")
+    @DisplayName("Deve revogar imediatamente o Access Token por jti no /logout e todos os dispositivos por token_version no /logout-all")
     void shouldManageMultipleSessionsWithLogoutAndLogoutAll() throws Exception {
         String email = uniqueEmail("sessoes");
         JsonNode device1 = registerAndAuthenticateWithAdminCode("Beatriz Lima", email, "SenhaForte2");
-        String accessToken = device1.get("accessToken").asText();
+        String accessToken1 = device1.get("accessToken").asText();
         String refreshDevice1 = device1.get("refreshToken").asText();
 
         // Segundo login (dispositivo 2) passando pelo código do admin
@@ -381,37 +387,46 @@ class AuthFlowIntegrationTest {
                 .get("challengeId").asText();
         String adminToken = loginAsAdmin();
         String code2 = fetchPendingCodeAsAdmin(adminToken, challenge2);
-        String refreshDevice2 = verifyChallenge(challenge2, code2).get("refreshToken").asText();
+        JsonNode device2 = verifyChallenge(challenge2, code2);
+        String accessToken2 = device2.get("accessToken").asText();
+        String refreshDevice2 = device2.get("refreshToken").asText();
 
         mockMvc.perform(get("/api/users/sessions")
-                        .header("Authorization", "Bearer " + accessToken))
+                        .header("Authorization", "Bearer " + accessToken1))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(2));
 
+        // Logout do dispositivo 1 enviando Bearer token -> revoga refreshDevice1 E jti de accessToken1 imediatamente
         mockMvc.perform(post("/api/auth/logout")
+                        .header("Authorization", "Bearer " + accessToken1)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new LogoutRequest(refreshDevice1))))
                 .andExpect(status().isOk());
 
+        // accessToken1 já está revogado imediatamente (401), mas accessToken2 continua válido (200)
+        mockMvc.perform(get("/api/users/me")
+                        .header("Authorization", "Bearer " + accessToken1))
+                .andExpect(status().isUnauthorized());
+
         mockMvc.perform(get("/api/users/sessions")
-                        .header("Authorization", "Bearer " + accessToken))
+                        .header("Authorization", "Bearer " + accessToken2))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1));
 
+        // Logout global encerra todas as sessões e incrementa token_version -> revoga accessToken2 imediatamente
         mockMvc.perform(post("/api/auth/logout-all")
-                        .header("Authorization", "Bearer " + accessToken))
+                        .header("Authorization", "Bearer " + accessToken2))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.revokedSessions").value(1));
+
+        mockMvc.perform(get("/api/users/me")
+                        .header("Authorization", "Bearer " + accessToken2))
+                .andExpect(status().isUnauthorized());
 
         mockMvc.perform(post("/api/auth/refresh")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RefreshTokenRequest(refreshDevice2))))
                 .andExpect(status().isUnauthorized());
-
-        mockMvc.perform(get("/api/users/sessions")
-                        .header("Authorization", "Bearer " + accessToken))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(0));
     }
 
     @Test
