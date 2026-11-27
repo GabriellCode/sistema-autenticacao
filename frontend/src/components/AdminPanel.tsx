@@ -263,7 +263,12 @@ export function AdminPanel({ currentUser, onSelfRoleChanged }: AdminPanelProps) 
           </div>
         ) : (
           <>
-            <form onSubmit={handleCreateUser} className="create-user-form" noValidate>
+            <form
+              onSubmit={handleCreateUser}
+              className="create-user-form"
+              autoComplete="off"
+              noValidate
+            >
               <div className="create-user-title">
                 <UserPlus size={16} />
                 <strong>Adicionar Novo Usuário</strong>
@@ -274,9 +279,11 @@ export function AdminPanel({ currentUser, onSelfRoleChanged }: AdminPanelProps) 
                   <label htmlFor="admin-new-name">Nome</label>
                   <input
                     id="admin-new-name"
+                    name="new-user-name"
                     type="text"
                     className="plain-input"
                     placeholder="Nome completo"
+                    autoComplete="off"
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}
                     required
@@ -288,9 +295,11 @@ export function AdminPanel({ currentUser, onSelfRoleChanged }: AdminPanelProps) 
                   <label htmlFor="admin-new-email">E-mail</label>
                   <input
                     id="admin-new-email"
+                    name="new-user-email"
                     type="email"
                     className="plain-input"
                     placeholder="usuario@empresa.com"
+                    autoComplete="off"
                     value={newEmail}
                     onChange={(e) => setNewEmail(e.target.value)}
                     required
@@ -302,9 +311,11 @@ export function AdminPanel({ currentUser, onSelfRoleChanged }: AdminPanelProps) 
                   <label htmlFor="admin-new-password">Senha inicial</label>
                   <input
                     id="admin-new-password"
+                    name="new-user-password"
                     type="password"
                     className="plain-input"
                     placeholder="Min. 8 chars (A, a, 1)"
+                    autoComplete="new-password"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     required
