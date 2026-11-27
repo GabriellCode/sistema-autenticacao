@@ -52,7 +52,7 @@ O script automatiza:
 - criação do `.env` a partir de `.env.example` (se ainda não existir);
 - inicialização do PostgreSQL via `docker compose up -d postgres` com verificação de saúde (ou opção de iniciar com o perfil `h2` em memória caso o Docker não esteja rodando — também disponível diretamente via `iniciar.bat --h2`);
 - instalação automática das dependências do frontend (`npm install`), se necessário;
-- abertura do **Backend** (`http://localhost:8085`) e do **Frontend** (`http://localhost:5173`) em janelas separadas.
+- abertura do **Backend** (`http://localhost:8085`) e do **Frontend** (`http://localhost:5173`) em janelas separadas e abertura automática do navegador assim que os serviços ficam prontos.
 
 ### 1. Subir PostgreSQL com Docker (recomendado)
 
