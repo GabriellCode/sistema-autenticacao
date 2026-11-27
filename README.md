@@ -44,7 +44,7 @@ O script automatiza:
 - criação do `.env` a partir de `.env.example` (se ainda não existir);
 - inicialização do PostgreSQL via `docker compose up -d postgres` com verificação de saúde (ou opção de iniciar com o perfil `h2` em memória caso o Docker não esteja rodando — também disponível diretamente via `iniciar.bat --h2`);
 - instalação automática das dependências do frontend (`npm install`), se necessário;
-- abertura do **Backend** (`http://localhost:8081`) e do **Frontend** (`http://localhost:5173`) em janelas separadas.
+- abertura do **Backend** (`http://localhost:8085`) e do **Frontend** (`http://localhost:5173`) em janelas separadas.
 
 ### 1. Subir PostgreSQL com Docker (recomendado)
 
@@ -56,7 +56,7 @@ docker compose up -d
 Em seguida, rode o backend e o frontend localmente:
 
 ```bash
-# Terminal 1 — Backend Spring Boot (porta 8081)
+# Terminal 1 — Backend Spring Boot (porta 8085)
 cd backend
 mvn spring-boot:run
 

@@ -107,7 +107,7 @@ if not exist "%ROOT_DIR%\frontend\node_modules" (
     popd
 )
 
-echo [2/3] Iniciando Backend Spring Boot ^(http://localhost:8081^)...
+echo [2/3] Iniciando Backend Spring Boot ^(http://localhost:8085^)...
 start "AuthVault - Backend (Spring Boot)" /D "%ROOT_DIR%\backend" cmd /k mvn spring-boot:run %BACKEND_PROFILE%
 
 echo [3/3] Iniciando Frontend React + Vite ^(http://localhost:5173^)...
@@ -118,7 +118,7 @@ echo ============================================================
 echo   Aplicacao iniciada em duas janelas separadas!
 echo.
 echo   Frontend : http://localhost:5173
-echo   API      : http://localhost:8081/api/health
+echo   API      : http://localhost:8085/api/health
 echo   Admin    : admin@authsystem.local / Admin123!
 echo ============================================================
 echo.
