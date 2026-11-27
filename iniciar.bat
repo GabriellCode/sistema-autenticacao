@@ -13,9 +13,9 @@ echo   AuthVault - Sistema de Autenticacao JWT + PostgreSQL
 echo ============================================================
 echo.
 
-where mvn >nul 2>&1
+where mvn.cmd >nul 2>&1
 if errorlevel 1 (
-    echo [ERRO] Maven ^(mvn^) nao encontrado no PATH.
+    echo [ERRO] Maven ^(mvn.cmd^) nao encontrado no PATH.
     echo Instale o Apache Maven e tente novamente.
     pause
     exit /b 1
@@ -36,9 +36,9 @@ if not exist "%ROOT_DIR%\.env" (
     )
 )
 
-set "BACKEND_PROFILE="
+set "SPRING_PROFILES_ACTIVE="
 if /i "%~1"=="--h2" (
-    set "BACKEND_PROFILE=-Dspring-boot.run.profiles=h2"
+    set "SPRING_PROFILES_ACTIVE=h2"
     goto :start_services
 )
 
@@ -89,8 +89,8 @@ if errorlevel 2 (
     echo Execucao cancelada.
     exit /b 0
 )
-set "BACKEND_PROFILE=-Dspring-boot.run.profiles=h2"
-echo [INFO] Usando perfil H2 em memoria.
+set "SPRING_PROFILES_ACTIVE=h2"
+echo [INFO] Usando perfil H2 em memoria ^(SPRING_PROFILES_ACTIVE=h2^).
 
 :start_services
 echo.
@@ -108,14 +108,21 @@ if not exist "%ROOT_DIR%\frontend\node_modules" (
 )
 
 echo [2/3] Iniciando Backend Spring Boot ^(http://localhost:8085^)...
-start "AuthVault - Backend (Spring Boot)" /D "%ROOT_DIR%\backend" cmd /k mvn spring-boot:run %BACKEND_PROFILE%
+start "AuthVault - Backend (Spring Boot)" /D "%ROOT_DIR%\backend" cmd /k mvn.cmd spring-boot:run
 
 echo [3/3] Iniciando Frontend React + Vite ^(http://localhost:5173^)...
 start "AuthVault - Frontend (Vite)" /D "%ROOT_DIR%\frontend" cmd /k npm.cmd run dev
 
 echo.
+echo [INFO] Aguardando Frontend e Backend ficarem prontos para abrir o navegador...
+powershell -NoProfile -Command "$deadline = (Get-Date).AddSeconds(35); while ((Get-Date) -lt $deadline) { $fe = $false; $be = $false; try { $r1 = Invoke-WebRequest -UseBasicParsing -Uri 'http://localhost:5173' -TimeoutSec 2; if ($r1.StatusCode -eq 200) { $fe = $true } } catch {}; try { $r2 = Invoke-WebRequest -UseBasicParsing -Uri 'http://localhost:8085/api/health' -TimeoutSec 2; if ($r2.StatusCode -eq 200) { $be = $true } } catch {}; if ($fe -and $be) { break }; Start-Sleep -Seconds 2 }"
+
+echo [INFO] Abrindo http://localhost:5173 no navegador...
+start "" "http://localhost:5173"
+
+echo.
 echo ============================================================
-echo   Aplicacao iniciada em duas janelas separadas!
+echo   Aplicacao iniciada com sucesso!
 echo.
 echo   Frontend : http://localhost:5173
 echo   API      : http://localhost:8085/api/health
