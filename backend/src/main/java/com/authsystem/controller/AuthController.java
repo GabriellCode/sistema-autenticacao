@@ -11,6 +11,7 @@ import com.authsystem.security.AuthenticatedUser;
 import com.authsystem.service.AuthService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -85,8 +86,11 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
-    public ResponseEntity<Map<String, String>> logout(@Valid @RequestBody LogoutRequest request) {
-        authService.logout(request.refreshToken());
+    public ResponseEntity<Map<String, String>> logout(
+            @Valid @RequestBody LogoutRequest request,
+            HttpServletRequest httpRequest
+    ) {
+        authService.logout(request.refreshToken(), httpRequest.getHeader(HttpHeaders.AUTHORIZATION));
         return ResponseEntity.ok(Map.of("message", "Sessão encerrada com sucesso."));
     }
 

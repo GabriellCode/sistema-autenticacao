@@ -1,6 +1,7 @@
 package com.authsystem.security;
 
 import com.authsystem.model.User;
+import com.authsystem.repository.RevokedAccessTokenRepository;
 import com.authsystem.repository.UserRepository;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
@@ -27,10 +28,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtService jwtService;
     private final UserRepository userRepository;
+    private final RevokedAccessTokenRepository revokedAccessTokenRepository;
 
-    public JwtAuthenticationFilter(JwtService jwtService, UserRepository userRepository) {
+    public JwtAuthenticationFilter(
+            JwtService jwtService,
+            UserRepository userRepository,
+            RevokedAccessTokenRepository revokedAccessTokenRepository
+    ) {
         this.jwtService = jwtService;
         this.userRepository = userRepository;
+        this.revokedAccessTokenRepository = revokedAccessTokenRepository;
     }
 
     @Override
@@ -54,10 +61,20 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         try {
             Claims claims = jwtService.parseAndValidateAccessToken(token);
+            String jti = claims.getId();
+            if (jti == null || jti.isBlank() || revokedAccessTokenRepository.existsByJti(jti)) {
+                SecurityContextHolder.clearContext();
+                filterChain.doFilter(request, response);
+                return;
+            }
+
             UUID userId = UUID.fromString(claims.getSubject());
+            Number tokenVersionClaim = claims.get("tv", Number.class);
 
             userRepository.findById(userId)
                     .filter(User::isEnabled)
+                    .filter(user -> tokenVersionClaim != null
+                            && tokenVersionClaim.longValue() == user.getTokenVersion())
                     .ifPresent(user -> {
                         AuthenticatedUser principal = new AuthenticatedUser(
                                 user.getId(),

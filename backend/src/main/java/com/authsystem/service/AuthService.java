@@ -10,12 +10,16 @@ import com.authsystem.exception.AuthException;
 import com.authsystem.exception.ResourceConflictException;
 import com.authsystem.model.LoginApprovalCode;
 import com.authsystem.model.RefreshToken;
+import com.authsystem.model.RevokedAccessToken;
 import com.authsystem.model.Role;
 import com.authsystem.model.User;
 import com.authsystem.repository.LoginApprovalCodeRepository;
 import com.authsystem.repository.RefreshTokenRepository;
+import com.authsystem.repository.RevokedAccessTokenRepository;
 import com.authsystem.repository.UserRepository;
 import com.authsystem.security.JwtService;
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -39,6 +43,7 @@ public class AuthService {
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final LoginApprovalCodeRepository loginApprovalCodeRepository;
+    private final RevokedAccessTokenRepository revokedAccessTokenRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final long loginCodeExpirationSeconds;
@@ -48,6 +53,7 @@ public class AuthService {
             UserRepository userRepository,
             RefreshTokenRepository refreshTokenRepository,
             LoginApprovalCodeRepository loginApprovalCodeRepository,
+            RevokedAccessTokenRepository revokedAccessTokenRepository,
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
             @Value("${app.login-code.expiration-seconds:300}") long loginCodeExpirationSeconds
@@ -55,6 +61,7 @@ public class AuthService {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
         this.loginApprovalCodeRepository = loginApprovalCodeRepository;
+        this.revokedAccessTokenRepository = revokedAccessTokenRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.loginCodeExpirationSeconds = loginCodeExpirationSeconds;
@@ -157,7 +164,9 @@ public class AuthService {
 
         if (storedToken.isRevoked()) {
             int revokedCount = refreshTokenRepository.revokeAllActiveByUserId(user.getId(), now);
-            log.warn("Reutilização de refresh token revogado detectada para o usuário {} ({} sessões encerradas).",
+            user.incrementTokenVersion();
+            userRepository.save(user);
+            log.warn("Reutilização de refresh token revogado detectada para o usuário {} ({} sessões encerradas e Access Tokens invalidados).",
                     user.getEmail(), revokedCount);
             throw new AuthException("Refresh token já utilizado ou revogado. Todas as sessões foram encerradas por segurança.");
         }
@@ -200,7 +209,7 @@ public class AuthService {
     }
 
     @Transactional
-    public void logout(String rawRefreshToken) {
+    public void logout(String rawRefreshToken, String authorizationHeader) {
         String tokenHash = jwtService.hashToken(rawRefreshToken.trim());
         refreshTokenRepository.findByTokenHashWithUser(tokenHash).ifPresent(token -> {
             if (!token.isRevoked()) {
@@ -209,11 +218,40 @@ public class AuthService {
                 refreshTokenRepository.save(token);
             }
         });
+
+        revokeAccessTokenFromHeader(authorizationHeader);
     }
 
     @Transactional
     public int logoutAll(UUID userId) {
-        return refreshTokenRepository.revokeAllActiveByUserId(userId, Instant.now());
+        int revoked = refreshTokenRepository.revokeAllActiveByUserId(userId, Instant.now());
+        userRepository.findById(userId).ifPresent(user -> {
+            user.incrementTokenVersion();
+            userRepository.save(user);
+        });
+        return revoked;
+    }
+
+    private void revokeAccessTokenFromHeader(String authorizationHeader) {
+        if (authorizationHeader == null || !authorizationHeader.startsWith("Bearer ")) {
+            return;
+        }
+        String rawAccessToken = authorizationHeader.substring("Bearer ".length()).trim();
+        if (rawAccessToken.isEmpty()) {
+            return;
+        }
+        try {
+            Claims claims = jwtService.parseAndValidateAccessToken(rawAccessToken);
+            String jti = claims.getId();
+            if (jti != null && !jti.isBlank() && !revokedAccessTokenRepository.existsByJti(jti)) {
+                UUID userId = UUID.fromString(claims.getSubject());
+                Instant expiresAt = claims.getExpiration().toInstant();
+                revokedAccessTokenRepository.save(new RevokedAccessToken(jti, userId, expiresAt));
+            }
+            revokedAccessTokenRepository.deleteExpired(Instant.now());
+        } catch (JwtException | IllegalArgumentException ex) {
+            // Access token já inválido ou expirado: nada a revogar
+        }
     }
 
     private LoginResultResponse createAdminApprovalChallenge(User user, String userAgent, String ipAddress) {
