@@ -170,11 +170,18 @@ export const authApi = {
 
   refresh: () => performRefresh(),
 
-  logout: (refreshToken: string) =>
-    request<{ message: string }>('/auth/logout', {
+  logout: (refreshToken: string) => {
+    const accessToken = tokenStorage.getAccessToken();
+    const headers: Record<string, string> = {};
+    if (accessToken) {
+      headers.Authorization = `Bearer ${accessToken}`;
+    }
+    return request<{ message: string }>('/auth/logout', {
       method: 'POST',
+      headers,
       body: JSON.stringify({ refreshToken }),
-    }),
+    });
+  },
 
   logoutAll: () =>
     request<{ message: string; revokedSessions: number }>(
