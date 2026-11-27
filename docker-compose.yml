@@ -28,7 +28,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      SERVER_PORT: 8081
+      SERVER_PORT: 8085
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-auth_system}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-auth_user}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-auth_secure_password_change_me}
@@ -41,7 +41,7 @@ services:
       APP_ADMIN_EMAIL: ${APP_ADMIN_EMAIL:-admin@authsystem.local}
       APP_ADMIN_PASSWORD: ${APP_ADMIN_PASSWORD:-Admin123!}
     ports:
-      - "${SERVER_PORT:-8081}:8081"
+      - "${SERVER_PORT:-8085}:8085"
 
   frontend:
     profiles: ["full"]
