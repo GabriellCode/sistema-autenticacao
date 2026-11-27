@@ -11,9 +11,12 @@ Sistema completo de autenticação e autorização com **JWT (Access Token)**, *
 ### Fluxo de Segurança
 
 1. **Senhas**: hash com `BCryptPasswordEncoder` (custo 12) e validação de complexidade (mínimo 8 caracteres, maiúscula, minúscula e número).
-2. **Access Token (JWT)**: assinado com HMAC-SHA256 (`HS256`), curta duração (padrão 15 min), contendo `sub`, `email`, `name`, `role`, `jti`, `iat` e `exp`.
+2. **Access Token (JWT)**: assinado com HMAC-SHA256 (`HS256`), curta duração (padrão 15 min), contendo `sub`, `email`, `name`, `role`, `tv` (versão do token), `jti`, `iat` e `exp`.
 3. **Refresh Token (Opaco + SHA-256)**: gerado com 64 bytes aleatórios criptográficos (`SecureRandom`), armazenado no PostgreSQL apenas como hash SHA-256 (`refresh_tokens`).
-4. **Rotação + Detecção de Reutilização**: cada chamada a `POST /api/auth/refresh` revoga o token anterior e emite um novo par. Se um refresh token já revogado for reutilizado, **todas as sessões ativas daquele usuário são revogadas imediatamente**.
+4. **Rotação + Revogação Imediata (`jti` + `token_version`)**:
+   - Cada chamada a `POST /api/auth/refresh` revoga o token anterior e emite um novo par. Se um refresh token já revogado for reutilizado, **todas as sessões ativas e todos os Access Tokens daquele usuário são invalidados imediatamente**.
+   - No `POST /api/auth/logout`, o `jti` do Access Token atual entra imediatamente na tabela `revoked_access_tokens` (retornando `401` instantaneamente sem afetar outros dispositivos).
+   - No `POST /api/auth/logout-all`, `users.token_version` é incrementado, invalidando imediatamente todos os Access Tokens em todos os dispositivos.
 5. **Aprovação de Login por Código do Administrador**:
    - Administradores (`ROLE_ADMIN`) fazem login diretamente com e-mail e senha.
    - Qualquer outro usuário (`ROLE_USER`) recebe um desafio (`202 Accepted` com `challengeId`) e um **código único de 6 dígitos** (validade de 5 minutos, limite de 5 tentativas) exibido **exclusivamente no painel do administrador** (`GET /api/admin/login-codes`).

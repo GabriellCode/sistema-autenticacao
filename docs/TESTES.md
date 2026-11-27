@@ -79,8 +79,8 @@ Configuração de banco de testes: `backend/src/test/resources/application-test.
 | 6 | `shouldRejectInvalidRegistrationPayloadWithFieldErrors` | `POST /api/auth/register` | Payload com nome curto, e-mail inválido e senha fraca retorna `400 Bad Request` com `fieldErrors` para `name`, `email` e `password`. |
 | 7 | `shouldRejectInvalidCredentials` | `POST /api/auth/login` | Senha incorreta e e-mail inexistente retornam `401 Unauthorized` sem vazar qual campo falhou. |
 | 8 | `shouldRejectUnauthenticatedAndInvalidTokenRequests` | `GET /api/users/me` | Chamadas sem `Authorization` ou com Bearer token malformado retornam `401 Unauthorized` em JSON padronizado. |
-| 9 | `shouldRotateRefreshTokenAndDetectReuseAttack` | `POST /api/auth/refresh` | Rotaciona `refreshToken1` -> `refreshToken2`. Ao simular **replay attack** reenviando `refreshToken1`, retorna `401` e revoga também `refreshToken2`. |
-| 10 | `shouldManageMultipleSessionsWithLogoutAndLogoutAll` | `GET /api/users/sessions`, `POST /api/auth/logout`, `POST /api/auth/logout-all` | Cria 2 sessões (passando pelo código do admin), encerra 1 via `/logout` e encerra o restante via `/logout-all`, zerando as sessões ativas. |
+| 9 | `shouldRotateRefreshTokenAndDetectReuseAttack` | `POST /api/auth/refresh`, `GET /api/users/me` | Rotaciona `refreshToken1` -> `refreshToken2`. Ao simular **replay attack** reenviando `refreshToken1`, retorna `401`, revoga `refreshToken2` e **invalida imediatamente `accessToken2`** via incremento de `token_version`. |
+| 10 | `shouldManageMultipleSessionsWithLogoutAndLogoutAll` | `GET /api/users/sessions`, `POST /api/auth/logout`, `POST /api/auth/logout-all`, `GET /api/users/me` | Cria 2 sessões; `/logout` no dispositivo 1 revoga imediatamente `accessToken1` por `jti` (`401`) mantendo dispositivo 2 ativo (`200`); `/logout-all` incrementa `token_version` e invalida imediatamente `accessToken2` (`401`) e `refreshDevice2` (`401`). |
 | 11 | `shouldRejectExpiredRefreshToken` | `POST /api/auth/refresh` | Refresh Token já expirado retorna `401 Unauthorized` e é marcado como `revoked = true`. |
 | 12 | `shouldEnforceRbacAndAllowAdminRolePromotion` | `GET /api/admin/users`, `POST /api/admin/users`, `GET /api/admin/login-codes`, `PATCH /api/admin/users/{id}/role` | `ROLE_USER` recebe `403 Forbidden` em todas as rotas administrativas (incluindo `/login-codes` e criação de usuário). Após promoção para `ROLE_ADMIN`, acessa as rotas admin e faz login direto sem código. |
 
@@ -103,6 +103,7 @@ Arquivo: `frontend/src/services/api.test.ts`
 | 7 | Parse de `fieldErrors` | Respostas `400 Bad Request` do Spring Boot são convertidas em `HttpError` preservando `status` e `fieldErrors` por campo. |
 | 8 | Fluxo de código de aprovação no login | `authApi.login` trata resposta `202` (`requiresAdminCode: true`) e `authApi.verifyLoginCode` conclui a autenticação recebendo os tokens. |
 | 9 | Rotas administrativas (`createUserByAdmin` e `listPendingLoginCodes`) | Envia `Authorization: Bearer` e processa criação de usuário e lista de códigos pendentes. |
+| 10 | Bearer token no `/auth/logout` | Envia `Authorization: Bearer` no logout para revogação imediata do `jti` no backend. |
 
 ---
 
@@ -115,10 +116,11 @@ Arquivo: `frontend/src/services/api.test.ts`
 | Expiração de Access Token e Refresh Token | `JwtServiceTest`, `AuthFlowIntegrationTest` |
 | Armazenamento seguro de Refresh Token (apenas hash SHA-256) | `JwtServiceTest`, `AuthFlowIntegrationTest` |
 | Rotação de Refresh Token + proteção contra replay attack | `AuthFlowIntegrationTest` |
+| Revogação imediata de Access Token por `jti` (`/logout`) e `token_version` (`/logout-all` e replay attack) | `JwtServiceTest`, `AuthFlowIntegrationTest`, `api.test.ts` |
 | Aprovação de login não-admin via código de 6 dígitos entregue ao admin | `AuthFlowIntegrationTest`, `api.test.ts` |
 | Proteção contra força bruta (bloqueio após 5 tentativas) e revogação de código | `AuthFlowIntegrationTest` |
 | Revogação individual (`/logout`) e global (`/logout-all`) | `AuthFlowIntegrationTest` |
 | Controle de acesso por papéis (`ROLE_USER` vs `ROLE_ADMIN`) | `AuthFlowIntegrationTest` |
 | Validação de entrada e política de senha forte | `AuthFlowIntegrationTest`, `api.test.ts` |
 | Renovação transparente de sessão no cliente | `api.test.ts` |
-| Compatibilidade do schema SQL (Flyway `V1` + `V2` + Hibernate validate) | `AuthFlowIntegrationTest` |
+| Compatibilidade do schema SQL (Flyway `V1` + `V2` + `V3` + Hibernate validate) | `AuthFlowIntegrationTest` |
