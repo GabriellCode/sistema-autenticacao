@@ -1,10 +1,12 @@
 package com.authsystem;
 
+import com.authsystem.dto.CreateUserRequest;
 import com.authsystem.dto.LoginRequest;
 import com.authsystem.dto.LogoutRequest;
 import com.authsystem.dto.RefreshTokenRequest;
 import com.authsystem.dto.RegisterRequest;
 import com.authsystem.dto.UpdateRoleRequest;
+import com.authsystem.dto.VerifyLoginCodeRequest;
 import com.authsystem.model.RefreshToken;
 import com.authsystem.model.Role;
 import com.authsystem.model.User;
@@ -27,6 +29,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -36,7 +39,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@DisplayName("Fluxo Completo de Autenticação JWT - Testes de Integração")
+@DisplayName("Fluxo Completo de Autenticação JWT + Código Admin - Testes de Integração")
 class AuthFlowIntegrationTest {
 
     @Autowired
@@ -58,15 +61,61 @@ class AuthFlowIntegrationTest {
         return prefix + "-" + UUID.randomUUID().toString().substring(0, 8) + "@example.com";
     }
 
-    private JsonNode registerUser(String name, String email, String password) throws Exception {
+    private String loginAsAdmin() throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new LoginRequest("admin@authsystem.local", "Admin123!"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.requiresAdminCode").value(false))
+                .andExpect(jsonPath("$.accessToken").isNotEmpty())
+                .andReturn();
+        return objectMapper.readTree(result.getResponse().getContentAsString())
+                .get("accessToken").asText();
+    }
+
+    private String fetchPendingCodeAsAdmin(String adminToken, String challengeId) throws Exception {
+        MvcResult codesRes = mockMvc.perform(get("/api/admin/login-codes")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode array = objectMapper.readTree(codesRes.getResponse().getContentAsString());
+        for (JsonNode item : array) {
+            if (challengeId.equals(item.get("id").asText())) {
+                return item.get("code").asText();
+            }
+        }
+        throw new AssertionError("Código pendente não encontrado no painel do admin para challengeId=" + challengeId);
+    }
+
+    private JsonNode verifyChallenge(String challengeId, String code) throws Exception {
+        MvcResult verifyRes = mockMvc.perform(post("/api/auth/login/verify")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("User-Agent", "JUnit-Test-Client/1.0")
+                        .content(objectMapper.writeValueAsString(
+                                new VerifyLoginCodeRequest(UUID.fromString(challengeId), code))))
+                .andExpect(status().isOk())
+                .andReturn();
+        return objectMapper.readTree(verifyRes.getResponse().getContentAsString());
+    }
+
+    private JsonNode registerAndAuthenticateWithAdminCode(String name, String email, String password) throws Exception {
         RegisterRequest req = new RegisterRequest(name, email, password);
         MvcResult result = mockMvc.perform(post("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("User-Agent", "JUnit-Test-Client/1.0")
                         .content(objectMapper.writeValueAsString(req)))
                 .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.requiresAdminCode").value(true))
+                .andExpect(jsonPath("$.challengeId").isNotEmpty())
+                .andExpect(jsonPath("$.accessToken").doesNotExist())
                 .andReturn();
-        return objectMapper.readTree(result.getResponse().getContentAsString());
+
+        String challengeId = objectMapper.readTree(result.getResponse().getContentAsString())
+                .get("challengeId").asText();
+        String adminToken = loginAsAdmin();
+        String code = fetchPendingCodeAsAdmin(adminToken, challengeId);
+        return verifyChallenge(challengeId, code);
     }
 
     @Test
@@ -79,7 +128,136 @@ class AuthFlowIntegrationTest {
     }
 
     @Test
-    @DisplayName("Deve cadastrar usuário e bloquear e-mail duplicado (case-insensitive) com 409 Conflict")
+    @DisplayName("Admin deve autenticar diretamente sem precisar de código de aprovação")
+    void shouldAllowAdminDirectLoginWithoutApprovalCode() throws Exception {
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new LoginRequest("admin@authsystem.local", "Admin123!"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.requiresAdminCode").value(false))
+                .andExpect(jsonPath("$.tokenType").value("Bearer"))
+                .andExpect(jsonPath("$.accessToken").isNotEmpty())
+                .andExpect(jsonPath("$.refreshToken").isNotEmpty())
+                .andExpect(jsonPath("$.user.role").value("ROLE_ADMIN"));
+    }
+
+    @Test
+    @DisplayName("Admin deve conseguir adicionar novos usuários e login de usuário comum deve exigir código entregue ao Admin")
+    void shouldCreateUserByAdminAndRequireApprovalCodeOnNonAdminLogin() throws Exception {
+        String adminToken = loginAsAdmin();
+        String email = uniqueEmail("colaborador");
+
+        // Admin adiciona novo usuário ROLE_USER
+        mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new CreateUserRequest("João Colaborador", email, "SenhaForte9", Role.ROLE_USER))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.email").value(email))
+                .andExpect(jsonPath("$.role").value("ROLE_USER"));
+
+        // Usuário tenta logar -> 202 Accepted exigindo código do admin (sem token ainda)
+        MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginRequest(email, "SenhaForte9"))))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.requiresAdminCode").value(true))
+                .andExpect(jsonPath("$.challengeId").isNotEmpty())
+                .andExpect(jsonPath("$.accessToken").doesNotExist())
+                .andReturn();
+
+        String challengeId = objectMapper.readTree(loginResult.getResponse().getContentAsString())
+                .get("challengeId").asText();
+
+        // Admin consulta o código pendente no painel
+        String approvalCode = fetchPendingCodeAsAdmin(adminToken, challengeId);
+        assertThat(approvalCode).matches("\\d{6}");
+
+        // Código incorreto falha com 401
+        String wrongCode = approvalCode.equals("000000") ? "111111" : "000000";
+        mockMvc.perform(post("/api/auth/login/verify")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new VerifyLoginCodeRequest(UUID.fromString(challengeId), wrongCode))))
+                .andExpect(status().isUnauthorized());
+
+        // Código correto conclui o login e emite Access + Refresh Token
+        JsonNode verified = verifyChallenge(challengeId, approvalCode);
+        assertThat(verified.get("accessToken").asText()).isNotBlank();
+        assertThat(verified.get("refreshToken").asText()).isNotBlank();
+
+        // Reutilizar o mesmo código já usado falha com 401
+        mockMvc.perform(post("/api/auth/login/verify")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new VerifyLoginCodeRequest(UUID.fromString(challengeId), approvalCode))))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("Deve bloquear código após 5 tentativas incorretas e permitir revogação pelo Admin")
+    void shouldLockCodeAfterMaxAttemptsAndAllowAdminRevocation() throws Exception {
+        String adminToken = loginAsAdmin();
+        String email = uniqueEmail("bloqueio");
+
+        mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new CreateUserRequest("Pedro Teste", email, "SenhaForte5", Role.ROLE_USER))))
+                .andExpect(status().isCreated());
+
+        // Tentativa 1: exceder 5 erros bloqueia o código
+        MvcResult login1 = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginRequest(email, "SenhaForte5"))))
+                .andExpect(status().isAccepted())
+                .andReturn();
+        String challenge1 = objectMapper.readTree(login1.getResponse().getContentAsString())
+                .get("challengeId").asText();
+        String realCode1 = fetchPendingCodeAsAdmin(adminToken, challenge1);
+        String wrongCode1 = realCode1.equals("999999") ? "888888" : "999999";
+
+        for (int i = 0; i < 5; i++) {
+            mockMvc.perform(post("/api/auth/login/verify")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(
+                                    new VerifyLoginCodeRequest(UUID.fromString(challenge1), wrongCode1))))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        // Mesmo enviando o código correto agora, deve estar bloqueado
+        mockMvc.perform(post("/api/auth/login/verify")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new VerifyLoginCodeRequest(UUID.fromString(challenge1), realCode1))))
+                .andExpect(status().isUnauthorized());
+
+        // Tentativa 2: Admin revoga código pendente manualmente
+        MvcResult login2 = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginRequest(email, "SenhaForte5"))))
+                .andExpect(status().isAccepted())
+                .andReturn();
+        String challenge2 = objectMapper.readTree(login2.getResponse().getContentAsString())
+                .get("challengeId").asText();
+        String realCode2 = fetchPendingCodeAsAdmin(adminToken, challenge2);
+
+        mockMvc.perform(delete("/api/admin/login-codes/" + challenge2)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/auth/login/verify")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new VerifyLoginCodeRequest(UUID.fromString(challenge2), realCode2))))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("Deve cadastrar usuário exigindo código do admin e bloquear e-mail duplicado com 409 Conflict")
     void shouldRegisterUserAndRejectDuplicateEmailCaseInsensitive() throws Exception {
         String email = uniqueEmail("maria");
 
@@ -88,9 +266,8 @@ class AuthFlowIntegrationTest {
                         .content(objectMapper.writeValueAsString(
                                 new RegisterRequest("Maria Silva", email, "SenhaForte1"))))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.tokenType").value("Bearer"))
-                .andExpect(jsonPath("$.accessToken").isNotEmpty())
-                .andExpect(jsonPath("$.refreshToken").isNotEmpty())
+                .andExpect(jsonPath("$.requiresAdminCode").value(true))
+                .andExpect(jsonPath("$.challengeId").isNotEmpty())
                 .andExpect(jsonPath("$.user.email").value(email))
                 .andExpect(jsonPath("$.user.role").value("ROLE_USER"));
 
@@ -118,18 +295,10 @@ class AuthFlowIntegrationTest {
     }
 
     @Test
-    @DisplayName("Deve autenticar no login válido e retornar 401 para senha incorreta ou usuário inexistente")
-    void shouldLoginAndRejectInvalidCredentials() throws Exception {
+    @DisplayName("Deve retornar 401 para senha incorreta ou usuário inexistente")
+    void shouldRejectInvalidCredentials() throws Exception {
         String email = uniqueEmail("carlos");
-        registerUser("Carlos Pereira", email, "SenhaSegura9");
-
-        mockMvc.perform(post("/api/auth/login")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new LoginRequest(email, "SenhaSegura9"))))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.accessToken").isNotEmpty())
-                .andExpect(jsonPath("$.refreshToken").isNotEmpty())
-                .andExpect(jsonPath("$.user.email").value(email));
+        registerAndAuthenticateWithAdminCode("Carlos Pereira", email, "SenhaSegura9");
 
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -161,17 +330,15 @@ class AuthFlowIntegrationTest {
     @DisplayName("Deve rotacionar Refresh Token e revogar todas as sessões ao detectar reutilização (replay attack)")
     void shouldRotateRefreshTokenAndDetectReuseAttack() throws Exception {
         String email = uniqueEmail("rotacao");
-        JsonNode registered = registerUser("Lucas Costa", email, "SenhaForte1");
-        String accessToken1 = registered.get("accessToken").asText();
-        String refreshToken1 = registered.get("refreshToken").asText();
+        JsonNode auth = registerAndAuthenticateWithAdminCode("Lucas Costa", email, "SenhaForte1");
+        String accessToken1 = auth.get("accessToken").asText();
+        String refreshToken1 = auth.get("refreshToken").asText();
 
-        // Acesso autenticado funciona com Access Token
         mockMvc.perform(get("/api/users/me")
                         .header("Authorization", "Bearer " + accessToken1))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.email").value(email));
 
-        // Rotação válida gera novo par
         MvcResult refreshResult = mockMvc.perform(post("/api/auth/refresh")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RefreshTokenRequest(refreshToken1))))
@@ -184,7 +351,6 @@ class AuthFlowIntegrationTest {
                 .get("refreshToken").asText();
         assertThat(refreshToken2).isNotEqualTo(refreshToken1);
 
-        // Ataque de reutilização: reenviar refreshToken1 falha e revoga refreshToken2
         mockMvc.perform(post("/api/auth/refresh")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RefreshTokenRequest(refreshToken1))))
@@ -200,45 +366,43 @@ class AuthFlowIntegrationTest {
     @DisplayName("Deve revogar sessão única no /logout e todas as sessões no /logout-all")
     void shouldManageMultipleSessionsWithLogoutAndLogoutAll() throws Exception {
         String email = uniqueEmail("sessoes");
-        JsonNode device1 = registerUser("Beatriz Lima", email, "SenhaForte2");
+        JsonNode device1 = registerAndAuthenticateWithAdminCode("Beatriz Lima", email, "SenhaForte2");
         String accessToken = device1.get("accessToken").asText();
         String refreshDevice1 = device1.get("refreshToken").asText();
 
-        // Segundo login (dispositivo 2)
+        // Segundo login (dispositivo 2) passando pelo código do admin
         MvcResult login2 = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("User-Agent", "Mobile-App/2.0")
                         .content(objectMapper.writeValueAsString(new LoginRequest(email, "SenhaForte2"))))
-                .andExpect(status().isOk())
+                .andExpect(status().isAccepted())
                 .andReturn();
-        String refreshDevice2 = objectMapper.readTree(login2.getResponse().getContentAsString())
-                .get("refreshToken").asText();
+        String challenge2 = objectMapper.readTree(login2.getResponse().getContentAsString())
+                .get("challengeId").asText();
+        String adminToken = loginAsAdmin();
+        String code2 = fetchPendingCodeAsAdmin(adminToken, challenge2);
+        String refreshDevice2 = verifyChallenge(challenge2, code2).get("refreshToken").asText();
 
-        // Deve listar 2 sessões ativas
         mockMvc.perform(get("/api/users/sessions")
                         .header("Authorization", "Bearer " + accessToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(2));
 
-        // Logout apenas do dispositivo 1
         mockMvc.perform(post("/api/auth/logout")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new LogoutRequest(refreshDevice1))))
                 .andExpect(status().isOk());
 
-        // Resta 1 sessão ativa (dispositivo 2)
         mockMvc.perform(get("/api/users/sessions")
                         .header("Authorization", "Bearer " + accessToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1));
 
-        // Logout global encerra todas as sessões restantes
         mockMvc.perform(post("/api/auth/logout-all")
                         .header("Authorization", "Bearer " + accessToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.revokedSessions").value(1));
 
-        // Dispositivo 2 agora está revogado
         mockMvc.perform(post("/api/auth/refresh")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RefreshTokenRequest(refreshDevice2))))
@@ -254,7 +418,7 @@ class AuthFlowIntegrationTest {
     @DisplayName("Deve rejeitar Refresh Token expirado e marcá-lo como revogado")
     void shouldRejectExpiredRefreshToken() throws Exception {
         String email = uniqueEmail("expirado");
-        registerUser("Diego Alves", email, "SenhaForte3");
+        registerAndAuthenticateWithAdminCode("Diego Alves", email, "SenhaForte3");
         User user = userRepository.findByEmailIgnoreCase(email).orElseThrow();
 
         String rawExpired = jwtService.generateOpaqueRefreshToken();
@@ -278,41 +442,30 @@ class AuthFlowIntegrationTest {
     }
 
     @Test
-    @DisplayName("Deve aplicar RBAC: bloquear ROLE_USER com 403 e permitir promoção via ROLE_ADMIN")
+    @DisplayName("Deve aplicar RBAC: bloquear ROLE_USER nas rotas admin (inclusive /login-codes) e permitir promoção")
     void shouldEnforceRbacAndAllowAdminRolePromotion() throws Exception {
         String email = uniqueEmail("rbac");
-        JsonNode userAuth = registerUser("Fernanda Rocha", email, "SenhaForte4");
+        JsonNode userAuth = registerAndAuthenticateWithAdminCode("Fernanda Rocha", email, "SenhaForte4");
         String userToken = userAuth.get("accessToken").asText();
         String userId = userAuth.get("user").get("id").asText();
 
-        // ROLE_USER recebe 403 Forbidden nas rotas administrativas
         mockMvc.perform(get("/api/admin/users")
                         .header("Authorization", "Bearer " + userToken))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.status").value(403));
 
-        mockMvc.perform(patch("/api/admin/users/" + userId + "/role")
-                        .header("Authorization", "Bearer " + userToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new UpdateRoleRequest(Role.ROLE_ADMIN))))
+        mockMvc.perform(get("/api/admin/login-codes")
+                        .header("Authorization", "Bearer " + userToken))
                 .andExpect(status().isForbidden());
 
-        // Login com o ADMIN inicial
-        MvcResult adminLogin = mockMvc.perform(post("/api/auth/login")
+        mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + userToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(
-                                new LoginRequest("admin@authsystem.local", "Admin123!"))))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.user.role").value("ROLE_ADMIN"))
-                .andReturn();
-        String adminToken = objectMapper.readTree(adminLogin.getResponse().getContentAsString())
-                .get("accessToken").asText();
+                                new CreateUserRequest("Bloqueado", uniqueEmail("blk"), "SenhaForte4", Role.ROLE_USER))))
+                .andExpect(status().isForbidden());
 
-        // Admin lista usuários e promove Fernanda para ROLE_ADMIN
-        mockMvc.perform(get("/api/admin/users")
-                        .header("Authorization", "Bearer " + adminToken))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$").isArray());
+        String adminToken = loginAsAdmin();
 
         mockMvc.perform(patch("/api/admin/users/" + userId + "/role")
                         .header("Authorization", "Bearer " + adminToken)
@@ -321,9 +474,16 @@ class AuthFlowIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.role").value("ROLE_ADMIN"));
 
-        // Como JwtAuthenticationFilter consulta a role atual no banco, Fernanda já acessa /api/admin/users
+        // Promovida para ROLE_ADMIN: agora acessa /api/admin/users e faz login direto sem código
         mockMvc.perform(get("/api/admin/users")
                         .header("Authorization", "Bearer " + userToken))
                 .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginRequest(email, "SenhaForte4"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.requiresAdminCode").value(false))
+                .andExpect(jsonPath("$.accessToken").isNotEmpty());
     }
 }

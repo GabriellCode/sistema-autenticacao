@@ -203,4 +203,106 @@ describe('Frontend Auth Services (api.ts)', () => {
       expect(httpErr.fieldErrors.password).toBe('Senha fraca.');
     }
   });
+
+  it('deve suportar fluxo de login pendente de código do admin e verificação em /auth/login/verify', async () => {
+    const user = {
+      id: 'u2',
+      name: 'Carlos',
+      email: 'carlos@example.com',
+      role: 'ROLE_USER' as const,
+      enabled: true,
+      createdAt: '2026-11-26T00:00:00Z',
+    };
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            requiresAdminCode: true,
+            challengeId: 'ch-123',
+            codeExpiresIn: 300,
+            message: 'Solicite o código ao admin.',
+            accessToken: null,
+            refreshToken: null,
+            tokenType: null,
+            expiresIn: null,
+            user,
+          },
+          202
+        )
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          accessToken: 'jwt-ok',
+          refreshToken: 'ref-ok',
+          tokenType: 'Bearer',
+          expiresIn: 900,
+          user,
+        })
+      );
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    const loginRes = await authApi.login('carlos@example.com', 'SenhaForte1');
+    expect(loginRes.requiresAdminCode).toBe(true);
+    expect(loginRes.challengeId).toBe('ch-123');
+
+    const verified = await authApi.verifyLoginCode('ch-123', '482915');
+    expect(verified.accessToken).toBe('jwt-ok');
+    expect(verified.refreshToken).toBe('ref-ok');
+  });
+
+  it('deve chamar rotas administrativas para criar usuário e listar códigos pendentes com Bearer token', async () => {
+    tokenStorage.setTokens('admin-jwt', 'admin-ref');
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            id: 'u3',
+            name: 'Novo Usuário',
+            email: 'novo@example.com',
+            role: 'ROLE_USER',
+            enabled: true,
+            createdAt: '2026-11-26T00:00:00Z',
+          },
+          201
+        )
+      )
+      .mockResolvedValueOnce(
+        jsonResponse([
+          {
+            id: 'ch-1',
+            userId: 'u3',
+            userName: 'Novo Usuário',
+            userEmail: 'novo@example.com',
+            code: '123456',
+            attempts: 0,
+            userAgent: 'Browser',
+            ipAddress: '127.0.0.1',
+            createdAt: '2026-11-26T00:00:00Z',
+            expiresAt: '2026-11-26T00:05:00Z',
+          },
+        ])
+      );
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    const created = await authApi.createUserByAdmin(
+      'Novo Usuário',
+      'novo@example.com',
+      'SenhaForte1',
+      'ROLE_USER'
+    );
+    expect(created.email).toBe('novo@example.com');
+
+    const codes = await authApi.listPendingLoginCodes();
+    expect(codes).toHaveLength(1);
+    expect(codes[0].code).toBe('123456');
+
+    const headers = fetchMock.mock.calls[0][1].headers as Headers;
+    expect(headers.get('Authorization')).toBe('Bearer admin-jwt');
+  });
 });
