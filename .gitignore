@@ -26,3 +26,9 @@ frontend/.vite/
 *.iml
 .DS_Store
 Thumbs.db
+
+# Scripts locais .bat para iniciar/reiniciar o site
+*[Ii]niciar*.bat
+*[Rr]einiciar*.bat
+*[Ss]tart*.bat
+*[Rr]estart*.bat
